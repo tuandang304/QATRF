@@ -1,0 +1,37 @@
+pipeline:
+  top_k: 5
+  use_heuristic_classifier: false
+  encoder_model: "bert-base-uncased"
+  dense_model: "sentence-transformers/all-MiniLM-L6-v2"
+  graph_alpha: 0.85
+
+compute:
+  # Batch size for SentenceTransformer.encode() — raise on GPU (256-512), lower on CPU (32)
+  encode_batch_size: 256
+  # Use fp16 (half-precision) for encoding — ~2x throughput on CUDA, ignored on CPU
+  fp16: true
+  # Move FAISS index to GPU — requires faiss-gpu package (pip install faiss-gpu)
+  faiss_use_gpu: false  # requires conda: conda install -c pytorch faiss-gpu (no py3.14 wheels on PyPI)
+
+fusion:
+  hidden_dim: 16
+
+retrieval:
+  bm25_top_k: 10
+  dense_top_k: 10
+  graph_top_k: 10
+  graph_similarity_threshold: 0.85
+
+evaluation:
+  recall_k: 10
+
+generator:
+  model: "deepseek-r1:14b"
+  base_url: "http://localhost:11434/v1"  # Ollama OpenAI-compatible endpoint
+  max_tokens: 256
+  temperature: 0.0
+  enabled: false   # set to true to generate answers (requires Ollama running)
+
+data:
+  hotpotqa_split: "validation"   # train / validation
+  max_samples: null              # null = use all
