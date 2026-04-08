@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv sync:*)",
+      "Bash(uv run:*)",
+      "Bash(nvidia-smi:*)",
+      "Bash(python:*)",
+      "Bash(uv pip:*)",
+      "Bash(uv python:*)"
+    ]
+  }
+}
