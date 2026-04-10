@@ -6,7 +6,10 @@
       "Bash(nvidia-smi:*)",
       "Bash(python:*)",
       "Bash(uv pip:*)",
-      "Bash(uv python:*)"
+      "Bash(uv python:*)",
+      "Bash(ls checkpoints/)",
+      "Bash(ls cache/)",
+      "Bash(curl -s http://localhost:11434/api/tags)"
     ]
   }
 }

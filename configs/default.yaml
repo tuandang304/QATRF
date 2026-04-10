@@ -10,8 +10,8 @@ compute:
   encode_batch_size: 256
   # Use fp16 (half-precision) for encoding — ~2x throughput on CUDA, ignored on CPU
   fp16: true
-  # Move FAISS index to GPU — requires faiss-gpu package (pip install faiss-gpu)
-  faiss_use_gpu: false  # requires conda: conda install -c pytorch faiss-gpu (no py3.14 wheels on PyPI)
+  # Move FAISS index to GPU — RTX 3050 supports this; install faiss-gpu if not already present
+  faiss_use_gpu: false  # set true after: pip install faiss-gpu  (or conda install -c pytorch faiss-gpu)
 
 fusion:
   hidden_dim: 16
