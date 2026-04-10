@@ -155,7 +155,7 @@ class LLMQueryClassifier:
     """
     
     QUERY_TYPES = [QueryType.LEXICAL, QueryType.SEMANTIC, QueryType.MULTI_HOP]
-    DEFAULT_MODEL = "deepseek-r1:14b"
+    DEFAULT_MODEL = "gemma4:e2b"
     DEFAULT_BASE_URL = "http://localhost:11434/v1"
 
     def __init__(

@@ -8,7 +8,7 @@ from qatrf.pipeline.qatrf_pipeline import QATRFPipeline
 
 print("Initializing QATRFPipeline with use_llm_classifier=True...")
 # Khởi tạo Pipeline dùng LLM Classifier thay cho BERT
-pipeline = QATRFPipeline(use_llm_classifier=True, llm_classifier_model="deepseek-r1:14b")
+pipeline = QATRFPipeline(use_llm_classifier=True, llm_classifier_model="gemma4:e2b")
 
 # Sample corpus
 documents = [

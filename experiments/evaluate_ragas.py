@@ -100,8 +100,8 @@ def main():
     parser.add_argument("--dataset", choices=list(DATA_FILES), default="dev-fullwiki")
     parser.add_argument("--max-samples", type=int, default=20, help="Evaluate on subset (LLM evaluation is slow!)")
     parser.add_argument("--config", default="configs/default.yaml")
-    parser.add_argument("--generator-model", default="qwen2.5:7b", help="Model name that writes the answers")
-    parser.add_argument("--evaluator-model", default="deepseek-r1:14b", help="Model name that grades the answers (LLM-as-a-judge)")
+    parser.add_argument("--generator-model", default="gemma4:e2b", help="Model name that writes the answers")
+    parser.add_argument("--evaluator-model", default="gemma4:e2b", help="Model name that grades the answers (LLM-as-a-judge)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)

@@ -25,9 +25,9 @@ class TestLLMGeneratorMock:
         result = self.gen.generate_from_docs("Who founded Apple?", DOCS)
         assert isinstance(result, str)
 
-    def test_default_model_is_deepseek(self):
+    def test_default_model_is_gemma(self):
         gen = LLMGenerator()
-        assert "deepseek" in gen.model
+        assert "gemma4" in gen.model
 
     def test_default_base_url_is_ollama(self):
         gen = LLMGenerator()

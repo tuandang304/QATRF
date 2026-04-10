@@ -41,7 +41,7 @@ class QATRFPipeline:
         use_heuristic_classifier: bool = False,
         use_llm_classifier: bool = False,
         encoder_model: str = "bert-base-uncased",
-        llm_classifier_model: str = "deepseek-r1:14b",
+        llm_classifier_model: str = "gemma4:e2b",
         dense_model: str = "sentence-transformers/all-MiniLM-L6-v2",
         graph_alpha: float = 0.85,
         use_reranker: bool = False,
@@ -94,7 +94,7 @@ class QATRFPipeline:
         """Attach an LLMGenerator so that retrieve() also produces an answer.
 
         Args:
-            model:       Model name as registered in Ollama (e.g. ``deepseek-r1:14b``).
+            model:       Model name as registered in Ollama (e.g. ``gemma4:e2b``).
             base_url:    OpenAI-compatible server URL (default: Ollama).
             max_tokens:  Max tokens for the generated answer.
             temperature: Sampling temperature.

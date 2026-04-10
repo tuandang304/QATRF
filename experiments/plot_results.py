@@ -1,7 +1,7 @@
 """Generate all publication-quality figures for the QATRF research paper.
 
 Reads from results/ JSON files produced by the experiment scripts and writes
-6 figures to results/figures/.
+11 figures to results/figures/.
 
 Figures produced:
     fig1_overall_comparison.png   — grouped bar: all systems × F1/MRR/Recall@k
@@ -10,6 +10,11 @@ Figures produced:
     fig4_sensitivity.png          — 3-panel line plot: weight sweep × metrics
     fig5_radar.png                — radar chart: top systems × all metrics
     fig6_weight_heatmap.png       — heatmap: adaptive weights per query type
+    fig7_ragas_metrics.png        — RAGas LLM-judge scores (Faithfulness / Relevancy / Precision)
+    fig8_retrieval_overlap.png    — stacked bar: exclusive vs shared doc sources per query type
+    fig9_score_distribution.png   — violin: fused scores for relevant vs non-relevant docs
+    fig10_confidence_routing.png  — histogram: classifier p_max with fallback threshold
+    fig11_training_curves.png     — line: training loss curves (Stage 1 + Stage 2)
 
 Usage::
 
@@ -341,6 +346,321 @@ def fig_weight_heatmap(by_type_weights: dict, out: Path):
 
 
 # ---------------------------------------------------------------------------
+# Figure 7 — RAGas LLM-judge metrics
+# ---------------------------------------------------------------------------
+
+def fig_ragas_metrics(ragas_data: dict, out: Path):
+    """Horizontal bar chart of RAGas metrics (Faithfulness, Answer Relevancy, Context Precision).
+
+    ragas_data: {"metrics": {"faithfulness": float, "answer_relevancy": float, ...}}
+    """
+    metric_map = {
+        "faithfulness":      "Faithfulness",
+        "answer_relevancy":  "Answer Relevancy",
+        "context_precision": "Context Precision",
+    }
+    # Accept either snake_case or space-separated keys from different RAGAS versions
+    metrics_raw = ragas_data.get("metrics", {})
+    labels, values = [], []
+    for key, display in metric_map.items():
+        # Try both key variants
+        val = metrics_raw.get(key, metrics_raw.get(display, None))
+        if val is not None:
+            labels.append(display)
+            values.append(float(val))
+
+    if not labels:
+        print("    [fig7] No RAGas metrics found — skipping.")
+        return
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, ax = plt.subplots(figsize=(7, max(3, len(labels) * 1.1)))
+        palette = ["#4878CF", "#6ACC65", "#D65F5F"]
+        bars = ax.barh(labels, values, color=palette[: len(labels)],
+                       alpha=0.85, edgecolor="white", linewidth=0.5, height=0.5)
+
+        for bar, v in zip(bars, values):
+            x_pos = v + 0.01 if v < 0.90 else v - 0.04
+            ha = "left" if v < 0.90 else "right"
+            color = "black" if v < 0.90 else "white"
+            ax.text(x_pos, bar.get_y() + bar.get_height() / 2,
+                    f"{v:.3f}", va="center", ha=ha, fontsize=11, fontweight="bold",
+                    color=color)
+
+        ax.set_xlim(0, 1.0)
+        ax.set_xlabel("Score (0–1)")
+        ax.set_title("RAGas End-to-End Evaluation\n"
+                     "(LLM-as-a-judge via gemma4:e2b)", fontsize=11)
+        ax.axvline(0.7, color="#B47CC7", linestyle="--", alpha=0.6, label="Good threshold (0.7)")
+        ax.legend(framealpha=0.9)
+        ax.grid(axis="x")
+        ax.grid(axis="y", visible=False)
+        ax.invert_yaxis()
+
+    savefig(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Figure 8 — Retrieval source overlap (stacked bar per query type)
+# ---------------------------------------------------------------------------
+
+_OVERLAP_THRESHOLD = 1e-6   # score > threshold ⇒ source contributed this doc
+
+def _classify_source(doc: dict) -> str:
+    """Return overlap label for a retrieved doc based on non-zero source scores."""
+    has_b = doc.get("bm25_score",  0.0) > _OVERLAP_THRESHOLD
+    has_d = doc.get("dense_score", 0.0) > _OVERLAP_THRESHOLD
+    has_g = doc.get("graph_score", 0.0) > _OVERLAP_THRESHOLD
+    n = sum([has_b, has_d, has_g])
+    if n == 3:
+        return "All three"
+    if has_b and has_d:
+        return "BM25 ∩ Dense"
+    if has_b and has_g:
+        return "BM25 ∩ Graph"
+    if has_d and has_g:
+        return "Dense ∩ Graph"
+    if has_b:
+        return "BM25 only"
+    if has_d:
+        return "Dense only"
+    if has_g:
+        return "Graph only"
+    return "Unknown"
+
+
+OVERLAP_CATEGORIES = [
+    "BM25 only", "Dense only", "Graph only",
+    "BM25 ∩ Dense", "BM25 ∩ Graph", "Dense ∩ Graph", "All three",
+]
+OVERLAP_COLORS = ["#4878CF", "#6ACC65", "#B47CC7", "#77BEDB", "#C4AD66", "#D65F5F", "#F0A500"]
+
+
+def fig_retrieval_overlap(case_study: list, out: Path):
+    """Stacked bar showing exclusive vs shared document sources per query type."""
+    # Aggregate counts by query type
+    from collections import defaultdict
+    counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for trace in case_study:
+        qt = trace.get("query_type", "unknown")
+        for doc in trace.get("retrieved_docs", []):
+            label = _classify_source(doc)
+            counts[qt][label] += 1
+
+    if not counts:
+        print("    [fig8] No case study traces with source scores — skipping.")
+        return
+
+    q_types = sorted(counts.keys())
+    x = np.arange(len(q_types))
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, ax = plt.subplots(figsize=(max(6, len(q_types) * 2.5), 5))
+        bottoms = np.zeros(len(q_types))
+
+        for cat, color in zip(OVERLAP_CATEGORIES, OVERLAP_COLORS):
+            vals = np.array([counts[qt].get(cat, 0) for qt in q_types], dtype=float)
+            if vals.sum() == 0:
+                continue
+            ax.bar(x, vals, bottom=bottoms, label=cat, color=color,
+                   alpha=0.85, edgecolor="white", linewidth=0.4)
+            # Label segments that are large enough to read
+            for xi, (v, b) in enumerate(zip(vals, bottoms)):
+                if v > 0.5:
+                    ax.text(xi, b + v / 2, f"{int(v)}", ha="center", va="center",
+                            fontsize=8, color="white", fontweight="bold")
+            bottoms += vals
+
+        ax.set_xticks(x)
+        ax.set_xticklabels([qt.capitalize() for qt in q_types])
+        ax.set_ylabel("Number of retrieved documents")
+        ax.set_title("Retrieval Source Overlap by Query Type\n"
+                     "(docs contributing from each retriever)", fontsize=11)
+        ax.legend(loc="upper right", framealpha=0.9, fontsize=8)
+
+    savefig(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Figure 9 — Score distribution: relevant vs non-relevant docs (violin)
+# ---------------------------------------------------------------------------
+
+def fig_score_distribution(case_study: list, out: Path):
+    """Violin plots of fused scores split by relevance and query type."""
+    from collections import defaultdict
+    rel_scores:     dict[str, list] = defaultdict(list)
+    nonrel_scores:  dict[str, list] = defaultdict(list)
+
+    for trace in case_study:
+        qt = trace.get("query_type", "unknown")
+        for doc in trace.get("retrieved_docs", []):
+            score = doc.get("fused_score", doc.get("score", 0.0))
+            if doc.get("is_relevant", False):
+                rel_scores[qt].append(score)
+            else:
+                nonrel_scores[qt].append(score)
+
+    q_types = sorted(set(list(rel_scores.keys()) + list(nonrel_scores.keys())))
+    if not q_types:
+        print("    [fig9] No score data in case study — skipping.")
+        return
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, ax = plt.subplots(figsize=(max(6, len(q_types) * 3), 5))
+
+        positions = []
+        data_groups = []
+        tick_labels = []
+        colors_list = []
+        gap = 1.2
+        for i, qt in enumerate(q_types):
+            base = i * gap * 2.5
+            r = rel_scores.get(qt, [0.0])
+            nr = nonrel_scores.get(qt, [0.0])
+            positions += [base, base + gap]
+            data_groups += [r, nr]
+            tick_labels += [f"{qt.capitalize()}\n(relevant)", f"{qt.capitalize()}\n(non-rel)"]
+            colors_list += ["#6ACC65", "#D65F5F"]
+
+        parts = ax.violinplot(data_groups, positions=positions,
+                              showmedians=True, showextrema=True)
+        for pc, color in zip(parts["bodies"], colors_list):
+            pc.set_facecolor(color)
+            pc.set_alpha(0.7)
+        for partname in ("cmedians", "cbars", "cmins", "cmaxes"):
+            if partname in parts:
+                parts[partname].set_color("#333333")
+                parts[partname].set_linewidth(1.2)
+
+        ax.set_xticks(positions)
+        ax.set_xticklabels(tick_labels, fontsize=9)
+        ax.set_ylabel("Fused score (min-max normalised)")
+        ax.set_title("Score Distribution: Relevant vs Non-Relevant Docs\n"
+                     "(higher separation = better ranking)", fontsize=11)
+
+        # Legend patches
+        rel_patch   = mpatches.Patch(color="#6ACC65", alpha=0.7, label="Relevant")
+        nonrel_patch = mpatches.Patch(color="#D65F5F", alpha=0.7, label="Non-relevant")
+        ax.legend(handles=[rel_patch, nonrel_patch], framealpha=0.9)
+
+    savefig(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Figure 10 — Classifier confidence histogram (p_max distribution)
+# ---------------------------------------------------------------------------
+
+CONFIDENCE_FALLBACK_THRESHOLD = 0.6
+
+
+def fig_confidence_routing(case_study: list, out: Path):
+    """Histogram of classifier max-probability (p_max) by query type.
+
+    Vertical dashed line shows the Confidence-Gated Routing fallback threshold (τ=0.6).
+    """
+    from collections import defaultdict
+    pmax_by_type: dict[str, list] = defaultdict(list)
+
+    for trace in case_study:
+        qt = trace.get("query_type", "unknown")
+        probs = trace.get("type_probs", {})
+        if probs:
+            pmax_by_type[qt].append(max(probs.values()))
+
+    if not pmax_by_type:
+        print("    [fig10] No type_probs in case study traces — skipping.")
+        return
+
+    q_types = sorted(pmax_by_type.keys())
+    type_colors = {"bridge": "#4878CF", "comparison": "#6ACC65",
+                   "lexical": "#4878CF", "semantic": "#6ACC65",
+                   "multi_hop": "#B47CC7", "unknown": "#B0B0B0"}
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, ax = plt.subplots(figsize=(8, 4))
+        bins = np.linspace(0, 1, 21)
+
+        for qt in q_types:
+            vals = pmax_by_type[qt]
+            color = type_colors.get(qt, "#C4AD66")
+            ax.hist(vals, bins=bins, alpha=0.6, color=color,
+                    label=f"{qt.capitalize()} (n={len(vals)})",
+                    edgecolor="white", linewidth=0.4)
+
+        ax.axvline(CONFIDENCE_FALLBACK_THRESHOLD, color="#D65F5F", linestyle="--",
+                   linewidth=1.8, label=f"Fallback threshold τ={CONFIDENCE_FALLBACK_THRESHOLD}")
+        ax.fill_betweenx([0, ax.get_ylim()[1] if ax.get_ylim()[1] > 0 else 10],
+                          0, CONFIDENCE_FALLBACK_THRESHOLD,
+                          alpha=0.06, color="#D65F5F", label="OOD fallback zone")
+
+        ax.set_xlabel("Classifier confidence p_max = max(p_lex, p_sem, p_multi)")
+        ax.set_ylabel("Count")
+        ax.set_title("Classifier Confidence Distribution\n"
+                     "(Confidence-Gated Routing: queries below τ use Dense-dominant fallback)",
+                     fontsize=11)
+        ax.legend(framealpha=0.9)
+        ax.set_xlim(0, 1)
+
+    savefig(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Figure 11 — Training loss curves (Stage 1 + Stage 2)
+# ---------------------------------------------------------------------------
+
+def fig_training_curves(training_log: dict, out: Path):
+    """Dual-panel line plot of training loss across epochs for both stages.
+
+    training_log format:
+        {
+          "stage1": {"train_loss": [...], "val_loss": [...]},   # per epoch
+          "stage2": {"train_loss": [...], "val_loss": [...]}
+        }
+    """
+    stages = {
+        "stage1": "Stage 1 — QueryClassifier (BERT fine-tuning)",
+        "stage2": "Stage 2 — AdaptiveFusion (ListNet ranking loss)",
+    }
+    available = [s for s in stages if s in training_log and training_log[s].get("train_loss")]
+    if not available:
+        print("    [fig11] No training log data found — skipping.")
+        return
+
+    with plt.rc_context(PAPER_STYLE):
+        fig, axes = plt.subplots(1, len(available), figsize=(6 * len(available), 4), squeeze=False)
+        axes = axes[0]
+
+        for ax, stage in zip(axes, available):
+            log = training_log[stage]
+            train_loss = log.get("train_loss", [])
+            val_loss   = log.get("val_loss",   [])
+            epochs = list(range(1, len(train_loss) + 1))
+
+            ax.plot(epochs, train_loss, marker="o", color="#4878CF",
+                    linewidth=2, markersize=5, label="Train loss")
+            if val_loss and len(val_loss) == len(train_loss):
+                ax.plot(epochs, val_loss, marker="s", color="#D65F5F",
+                        linewidth=2, markersize=5, linestyle="--", label="Val loss")
+
+            ax.set_xlabel("Epoch")
+            ax.set_ylabel("Loss")
+            ax.set_title(stages[stage], fontsize=10)
+            ax.set_xticks(epochs)
+            ax.legend(framealpha=0.9)
+
+            # Annotate best val epoch
+            if val_loss:
+                best_ep = int(np.argmin(val_loss)) + 1
+                ax.axvline(best_ep, color="#6ACC65", linestyle=":", alpha=0.8,
+                           label=f"Best val @ epoch {best_ep}")
+                ax.legend(framealpha=0.9)
+
+        fig.suptitle("Training Convergence — QATRF (5k samples)", fontsize=12)
+
+    savefig(fig, out)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -355,10 +675,10 @@ def main():
     odir.mkdir(parents=True, exist_ok=True)
 
     print("Loading result files...")
-    full       = load_json(rdir / "full_results.json")
-    ablation   = load_json(rdir / "ablation_results.json")
+    full        = load_json(rdir / "full_results.json")
+    ablation    = load_json(rdir / "ablation_results.json")
     sensitivity = load_json(rdir / "sensitivity_results.json")
-    case_study = load_json(rdir / "case_study.json")
+    case_study  = load_json(rdir / "case_study.json")
 
     overall  = full["overall"]
     by_type  = full["by_type"]
@@ -382,27 +702,73 @@ def main():
         avg_weights.setdefault("comparison", {"bm25": 0.55, "dense": 0.30, "graph": 0.15})
         avg_weights.setdefault("bridge",     {"bm25": 0.25, "dense": 0.30, "graph": 0.45})
 
+    # Load optional result files (gracefully skip if absent)
+    ragas_data    = _load_optional_ragas(rdir)
+    training_log  = _load_optional_json(rdir / "training_log.json")
+
     print("\nGenerating figures...")
 
-    print("  [1/6] Overall comparison...")
+    print("  [ 1/11] Overall comparison...")
     fig_overall_comparison(overall, odir / "fig1_overall_comparison.png")
 
-    print("  [2/6] By query type...")
+    print("  [ 2/11] By query type...")
     fig_by_query_type(by_type, odir / "fig2_by_query_type.png")
 
-    print("  [3/6] Ablation study...")
+    print("  [ 3/11] Ablation study...")
     fig_ablation(ablation["overall"], odir / "fig3_ablation.png")
 
-    print("  [4/6] Sensitivity analysis...")
+    print("  [ 4/11] Sensitivity analysis...")
     fig_sensitivity(sensitivity["sweeps"], recall_k, odir / "fig4_sensitivity.png")
 
-    print("  [5/6] Radar chart...")
+    print("  [ 5/11] Radar chart...")
     fig_radar(overall, odir / "fig5_radar.png")
 
-    print("  [6/6] Weight heatmap...")
+    print("  [ 6/11] Weight heatmap...")
     fig_weight_heatmap(avg_weights, odir / "fig6_weight_heatmap.png")
 
+    print("  [ 7/11] RAGas metrics...")
+    if ragas_data:
+        fig_ragas_metrics(ragas_data, odir / "fig7_ragas_metrics.png")
+    else:
+        print("    [fig7] No ragas_eval_*.json found in results/ — run evaluate_ragas.py first.")
+
+    print("  [ 8/11] Retrieval source overlap...")
+    fig_retrieval_overlap(case_study, odir / "fig8_retrieval_overlap.png")
+
+    print("  [ 9/11] Score distribution (relevant vs non-relevant)...")
+    fig_score_distribution(case_study, odir / "fig9_score_distribution.png")
+
+    print("  [10/11] Confidence routing histogram...")
+    fig_confidence_routing(case_study, odir / "fig10_confidence_routing.png")
+
+    print("  [11/11] Training curves...")
+    if training_log:
+        fig_training_curves(training_log, odir / "fig11_training_curves.png")
+    else:
+        print("    [fig11] No training_log.json found — run train.py with --save-log first.")
+
     print(f"\nAll figures saved to '{odir}/'")
+
+
+# ---------------------------------------------------------------------------
+# Optional file loaders
+# ---------------------------------------------------------------------------
+
+def _load_optional_json(path: Path) -> dict:
+    """Return parsed JSON or {} if file does not exist."""
+    try:
+        return load_json(path)
+    except (FileNotFoundError, OSError):
+        return {}
+
+
+def _load_optional_ragas(rdir: Path) -> dict:
+    """Return the most recent ragas_eval_*.json in rdir, or {} if none found."""
+    matches = sorted(rdir.glob("ragas_eval_*.json"), key=lambda p: p.stat().st_mtime,
+                     reverse=True)
+    if not matches:
+        return {}
+    return load_json(matches[0])
 
 
 if __name__ == "__main__":

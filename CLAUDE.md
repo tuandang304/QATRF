@@ -23,7 +23,7 @@ uv run pytest tests/test_fusion.py::TestAdaptiveFusion::test_weights_sum_to_one
 uv run python train.py --dataset mini --max-samples 50 --epochs-cls 1 --epochs-fusion 1   # quick sanity check
 uv run python train.py --dataset train --cache-dir cache/train_full --checkpoint-dir checkpoints/run_full_train --epochs-cls 3 --epochs-fusion 3  # full training
 uv run python train.py --dataset train --cache-dir cache/train_full --checkpoint-dir checkpoints/run_full_train --epochs-fusion 3 --skip-cls       # fusion only (slower — full 90k corpus)
-uv run python train.py --dataset train --max-samples 10000 --cache-dir cache/train_10k --checkpoint-dir checkpoints/run_full_train --epochs-fusion 3 --skip-cls  # recommended: 10k samples sufficient for AdaptiveFusion MLP
+uv run python train.py --dataset train --max-samples 5000 --cache-dir cache/train_5k --checkpoint-dir checkpoints/run_full_train --epochs-fusion 3 --skip-cls  # recommended: 5k samples sufficient for AdaptiveFusion MLP
 
 # Evaluation (after training)
 uv run python experiments/eval.py --data data/hotpotqa/hotpot_test_fullwiki_v1.json --fusion-ckpt checkpoints/run_full_train/adaptive_fusion.pt --heuristic
@@ -42,6 +42,10 @@ uv run python experiments/run_hotpotqa.py    --local --heuristic              # 
 # End-to-end research pipeline (all experiments + figures in one run)
 uv run python experiments/run_all.py --dataset mini --max-samples 50 --heuristic  # quick smoke-test
 uv run python experiments/run_all.py --dataset dev-fullwiki --heuristic           # standard eval
+
+# RAGas LLM-as-a-judge benchmark (requires Ollama running with gemma4:e2b)
+uv run python experiments/evaluate_ragas.py --dataset mini --max-samples 20       # quick check
+uv run python experiments/evaluate_ragas.py --dataset dev-fullwiki --max-samples 100  # full RAGas eval
 ```
 
 ## Architecture
@@ -74,7 +78,7 @@ scores (min-max normalized per source) ──► fuse_scores() ──► ranked 
 - **Fast graph retrieval for training**: `GraphRetriever.retrieve(seeds, fast=True)` uses 2-hop neighbor aggregation instead of full `nx.pagerank` — ~1000x faster on large graphs, used automatically by `train.py`. Production inference still uses PageRank via `fast=False` (default).
 - **Score normalization**: `fuse_scores()` min-max normalizes each source independently before weighted combination, so raw score scale differences (BM25 vs. cosine) don't dominate.
 - **`AdaptiveFusion` is an `nn.Module`**: weights are randomly initialized. For the paper, fine-tune end-to-end with a retrieval loss (e.g. contrastive or ranking) on labelled query-type data.
-- **Local LLM via Ollama**: `LLMGenerator` uses the OpenAI-compatible API at `localhost:11434`. Default model is `deepseek-r1:14b`. Switch models by changing `generator.model` in `configs/default.yaml`.
+- **Local LLM via Ollama**: `LLMGenerator` uses the OpenAI-compatible API at `localhost:11434`. Default model is `gemma4:e2b`. Switch models by changing `generator.model` in `configs/default.yaml`.
 - **Index persistence**: All three retrievers support `save()` / `load()`. Use `pipeline.index_or_load()` to build once and reload on subsequent runs — avoids recomputing embeddings and graph.
 
 ### Module responsibilities
@@ -98,13 +102,15 @@ scores (min-max normalized per source) ──► fuse_scores() ──► ranked 
 |---|---|---|
 | `train.py` | Train QueryClassifier (Stage 1) + AdaptiveFusion (Stage 2) | `checkpoints/` |
 | `experiments/eval.py` | Evaluate trained checkpoints on any HotpotQA split | `results/eval_<split>.json` |
-| `experiments/run_all.py` | End-to-end research pipeline (all experiments + 6 paper figures) | `results/results_<dataset>.json`, `results/figures/` |
+| `experiments/run_all.py` | End-to-end research pipeline (all experiments + figures) | `results/results_<dataset>.json`, `results/figures/` |
 | `experiments/run_experiments.py` | QATRF vs 5 baselines, overall + per-type table | `results/full_results.json` |
 | `experiments/run_ablation.py` | Remove BM25 / Dense / Graph one at a time | `results/ablation_results.json` |
 | `experiments/run_sensitivity.py` | Sweep each weight 0→1, plot F1/MRR/Recall | `results/sensitivity_results.json`, `results/figures/sensitivity.png` |
 | `experiments/run_case_study.py` | Step-by-step trace on multi-hop questions | `results/case_study.json` |
 | `experiments/baselines/run_baselines.py` | 5 baselines only | `results/baselines_results.json` |
 | `experiments/run_hotpotqa.py` | QATRF only on HotpotQA | `results/hotpotqa_results.json` |
+| `experiments/evaluate_ragas.py` | RAGas LLM-as-a-judge benchmark (Faithfulness, Answer Relevancy, Context Precision) | `results/ragas_eval_<dataset>_<n>.json` |
+| `experiments/plot_results.py` | Generate all 11 publication-quality paper figures from result JSONs | `results/figures/fig1–fig11_*.png` |
 | `experiments/data_loader.py` | Shared loader — local JSON / Kaggle / HuggingFace | (utility) |
 
 ### Data

@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from qatrf.classifier.query_classifier import LLMQueryClassifier
 
 print("Attempting to run LLMQueryClassifier against local Ollama...")
-classifier = LLMQueryClassifier(model="deepseek-r1:14b")
+classifier = LLMQueryClassifier(model="gemma4:e2b")
 query = "What is the capital of France?"
 
 try:

@@ -122,7 +122,7 @@ print(result.prompt)             # ready-to-send LLM prompt
 ### Enable answer generation (requires Ollama)
 
 ```python
-pipeline.enable_generation(model="deepseek-r1:14b", mock=False)
+pipeline.enable_generation(model="gemma4:e2b", mock=False)
 result = pipeline.retrieve("Who founded Apple?")
 print(result.answer)
 ```
@@ -143,18 +143,18 @@ pipeline = QATRFPipeline(use_reranker=True)
 
 **Stage 2 — AdaptiveFusion** trains the MLP weight-generator with a ListNet ranking loss. GPU optimizations: all queries batch-encoded in one dense model pass, FAISS search vectorized over the full query set, retrieval results cached in RAM (computed once, reused each epoch), gradient accumulation over `train_batch_size=64` samples per update. Graph retrieval during training uses fast 2-hop neighbor aggregation instead of full PageRank; the caching loop is parallelized with `ThreadPoolExecutor`.
 
-> **Sample count**: AdaptiveFusion is a 3-input MLP with ~100 parameters. **10,000 training samples are sufficient for convergence** — using the full 90k corpus takes days; 10k runs in minutes with equivalent quality.
+> **Sample count**: AdaptiveFusion is a 3-input MLP with ~100 parameters. **5,000 training samples are sufficient for convergence** — using the full 90k corpus takes days; 5k runs in minutes with equivalent quality.
 
 ```bash
-# Recommended: 10k samples — fast and sufficient for AdaptiveFusion
+# Recommended: 5k samples — fast and sufficient for AdaptiveFusion
 uv run python train.py \
     --dataset train \
-    --max-samples 10000 \
-    --cache-dir cache/train_10k \
+    --max-samples 5000 \
+    --cache-dir cache/train_5k \
     --checkpoint-dir checkpoints/run_full_train \
     --epochs-fusion 3 --skip-cls
 
-# Full training on the complete train split (only needed if 10k shows higher loss)
+# Full training on the complete train split (only needed if 5k shows higher loss)
 uv run python train.py \
     --dataset train \
     --cache-dir cache/train_full \
@@ -227,7 +227,7 @@ retrieval:
   graph_similarity_threshold: 0.85  # higher = fewer edges = faster graph build
 
 generator:
-  model: "deepseek-r1:14b"
+  model: "gemma4:e2b"
   base_url: "http://localhost:11434/v1"   # Ollama endpoint
   max_tokens: 256
   temperature: 0.0
@@ -242,7 +242,7 @@ To switch the local LLM, change `generator.model` — any Ollama model works:
 
 ```yaml
 generator:
-  model: "llama3.3:70b"    # or qwen2.5:32b, phi4:14b, ...
+  model: "llama3.3:70b"    # or qwen2.5:32b, phi4:14b, gemma4:e2b ...
 ```
 
 ---
@@ -331,6 +331,33 @@ Prints a full step-by-step trace per question:
 
 ---
 
+## Figures
+
+`experiments/plot_results.py` generates 11 publication-quality figures from the result JSONs:
+
+| Figure | File | What it shows |
+|---|---|---|
+| 1 | `fig1_overall_comparison.png` | Grouped bar: all 6 systems × F1 / MRR / Recall@k |
+| 2 | `fig2_by_query_type.png` | Bridge vs comparison per system (F1 + Recall@k) |
+| 3 | `fig3_ablation.png` | Ablation: drop when removing BM25 / Dense / Graph |
+| 4 | `fig4_sensitivity.png` | 3-panel line: weight sweep 0→1 for each retriever |
+| 5 | `fig5_radar.png` | Radar chart: normalised metrics across all systems |
+| 6 | `fig6_weight_heatmap.png` | Heatmap: adaptive fusion weights by query type |
+| 7 | `fig7_ragas_metrics.png` | Horizontal bar: Faithfulness / Answer Relevancy / Context Precision |
+| 8 | `fig8_retrieval_overlap.png` | Stacked bar: exclusive vs shared doc sources per query type |
+| 9 | `fig9_score_distribution.png` | Violin: fused scores — relevant vs non-relevant docs |
+| 10 | `fig10_confidence_routing.png` | Histogram: classifier p_max with fallback threshold τ |
+| 11 | `fig11_training_curves.png` | Line: Stage 1 + Stage 2 training loss across epochs |
+
+```bash
+uv run python experiments/plot_results.py
+# → results/figures/fig1_*.png … fig11_*.png
+```
+
+Figs 7–11 require additional result files: run `evaluate_ragas.py` for fig7, `run_case_study.py` for figs 8–10, and `train.py --save-log` for fig11. Missing files are skipped with a printed message.
+
+---
+
 ## Metrics
 
 | Metric | Description |
@@ -339,6 +366,37 @@ Prints a full step-by-step trace per question:
 | **F1** | Token-level overlap between prediction and gold answer |
 | **Recall@k** | Fraction of gold docs found in top-k retrieved |
 | **MRR** | Mean Reciprocal Rank of first relevant document |
+
+## RAGas benchmarking
+
+QATRF supports end-to-end LLM-as-a-judge evaluation via [RAGas](https://github.com/explodinggradients/ragas), measuring:
+
+| RAGas Metric | Description |
+|---|---|
+| **Faithfulness** | Did the LLM hallucinate, or is the answer supported by retrieved chunks? |
+| **Answer Relevancy** | Did the LLM actually answer the user's question? |
+| **Context Precision** | Did QATRF rank the right chunks at the top? |
+
+Both the answer generator and the RAGas judge use `gemma4:e2b` via Ollama by default.
+
+```bash
+# Install extra dependencies
+pip install ragas langchain-openai langchain-huggingface
+
+# Quick check (20 queries)
+uv run python experiments/evaluate_ragas.py --dataset mini --max-samples 20
+
+# Full RAGas evaluation
+uv run python experiments/evaluate_ragas.py --dataset dev-fullwiki --max-samples 100
+
+# Use a different generator / evaluator model
+uv run python experiments/evaluate_ragas.py \
+    --generator-model gemma4:e2b \
+    --evaluator-model gemma4:e2b \
+    --max-samples 50
+```
+
+Output: JSON saved to `results/ragas_eval_<dataset>_<n>.json` with per-query scores and aggregate means.
 
 ---
 

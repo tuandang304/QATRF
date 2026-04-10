@@ -20,7 +20,7 @@ Usage::
     # Full run with learned BERT classifier
     uv run python run_all.py --dataset dev-fullwiki
 
-    # With LLM answer generation (Ollama + deepseek-r1:14b must be running)
+    # With LLM answer generation (Ollama + gemma4:e2b must be running)
     uv run python run_all.py --dataset mini --heuristic --generate
 
 All outputs are saved under results/.
@@ -669,7 +669,7 @@ def main():
     parser.add_argument("--skip-sensitivity", action="store_true",
                         help="Skip sensitivity sweep (saves ~30 min on large datasets)")
     parser.add_argument("--generate",   action="store_true",
-                        help="Generate answers via Ollama (deepseek-r1:14b must be running)")
+                        help="Generate answers via Ollama (gemma4:e2b must be running)")
     parser.add_argument("--n-cases",    type=int, default=3,
                         help="Number of case study traces (default: 3)")
     args = parser.parse_args()

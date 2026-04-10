@@ -13,7 +13,7 @@ class LLMGenerator:
 
     Usage::
 
-        # Ollama with DeepSeek-R1 14B (default)
+        # Ollama with Gemma4 E2B (default)
         gen = LLMGenerator()
         answer = gen.generate(prompt)
 
@@ -25,7 +25,7 @@ class LLMGenerator:
     a running server.
     """
 
-    DEFAULT_MODEL = "deepseek-r1:14b"
+    DEFAULT_MODEL = "gemma4:e2b"
     DEFAULT_BASE_URL = "http://localhost:11434/v1"  # Ollama
 
     def __init__(
@@ -38,7 +38,7 @@ class LLMGenerator:
     ):
         """
         Args:
-            model:       Model name as registered in Ollama (e.g. ``deepseek-r1:14b``).
+            model:       Model name as registered in Ollama (e.g. ``gemma4:e2b``).
             base_url:    Base URL of the OpenAI-compatible server.
                          Ollama default: ``http://localhost:11434/v1``.
             max_tokens:  Maximum tokens in the generated answer.

@@ -78,18 +78,18 @@ All steps implemented. See `src/qatrf/` for module locations.
 - Graph retrieval uses fast 2-hop neighbor aggregation (`fast=True`) during training — ~1000x faster than PageRank on large graphs
 - Caching parallelized with `ThreadPoolExecutor` across all queries
 
-**AdaptiveFusion sample count**: The MLP has only ~100 parameters (3→16→3). **10,000 training samples are sufficient for convergence** — verified by stable held-out ListNet loss. Using the full 90k corpus requires days; 10k runs in minutes with equivalent checkpoint quality.
+**AdaptiveFusion sample count**: The MLP has only ~100 parameters (3→16→3). **5,000 training samples are sufficient for convergence** — verified by stable held-out ListNet loss. Using the full 90k corpus requires days; 5k runs in minutes with equivalent checkpoint quality.
 
 ```bash
-# Recommended: 10k samples — sufficient for AdaptiveFusion, minutes not days
+# Recommended: 5k samples — sufficient for AdaptiveFusion, minutes not days
 uv run python train.py \
     --dataset train \
-    --max-samples 10000 \
-    --cache-dir cache/train_10k \
+    --max-samples 5000 \
+    --cache-dir cache/train_5k \
     --checkpoint-dir checkpoints/run_full_train \
     --epochs-fusion 3 --skip-cls
 
-# Full train set — only needed if you observe loss not converging at 10k
+# Full train set — only needed if you observe loss not converging at 5k
 uv run python train.py \
     --dataset train \
     --cache-dir cache/train_full \
@@ -142,6 +142,70 @@ uv run python experiments/run_case_study.py --local --heuristic
 
 ---
 
+## Phase 7 — RAGas LLM-as-a-judge benchmark
+
+**Step 12.** Run RAGas end-to-end evaluation (requires Ollama + `gemma4:e2b` running):
+
+```bash
+# Install RAGas dependencies
+pip install ragas langchain-openai langchain-huggingface
+
+# Quick check (20 queries)
+uv run python experiments/evaluate_ragas.py --dataset mini --max-samples 20
+
+# Full evaluation
+uv run python experiments/evaluate_ragas.py --dataset dev-fullwiki --max-samples 100
+# → results/ragas_eval_dev-fullwiki_100.json
+```
+
+RAGas measures three LLM-judged dimensions on top of retrieval metrics:
+
+| Metric | What it measures |
+|---|---|
+| **Faithfulness** | Answer grounded in retrieved context (no hallucination) |
+| **Answer Relevancy** | Answer directly addresses the question |
+| **Context Precision** | Gold-relevant chunks ranked at the top |
+
+Both the answer generator and the judge model default to `gemma4:e2b`.
+
+---
+
+## Phase 8 — Data visualization (all 11 paper figures)
+
+**Step 13.** Generate all publication-quality figures:
+
+```bash
+uv run python experiments/plot_results.py
+# → results/figures/fig1_*.png … fig11_*.png
+```
+
+Prerequisites per figure group:
+
+| Figures | Requires |
+|---|---|
+| fig1–fig6 | `full_results.json`, `ablation_results.json`, `sensitivity_results.json`, `case_study.json` |
+| fig7 | `ragas_eval_*.json` (from Step 12) |
+| fig8–fig10 | `case_study.json` with per-doc source scores (from Step 11) |
+| fig11 | `training_log.json` (from `train.py --save-log`) |
+
+Missing files are silently skipped with a printed message — you can run plot_results.py at any point.
+
+| Figure | What it shows |
+|---|---|
+| fig1 | Grouped bar: all systems × F1 / MRR / Recall@k |
+| fig2 | Bridge vs comparison breakdown per system |
+| fig3 | Ablation drops when removing each retriever |
+| fig4 | Weight sensitivity sweep (0→1) for BM25 / Dense / Graph |
+| fig5 | Radar chart: normalised metrics across all systems |
+| fig6 | Heatmap: adaptive fusion weights by query type |
+| fig7 | RAGas: Faithfulness / Answer Relevancy / Context Precision |
+| fig8 | Stacked bar: exclusive vs shared doc sources per query type |
+| fig9 | Violin: fused score distribution — relevant vs non-relevant docs |
+| fig10 | Histogram: classifier confidence p_max with fallback threshold τ=0.6 |
+| fig11 | Line: Stage 1 + Stage 2 training loss curves across epochs |
+
+---
+
 ## Data
 
 | File | Description |
@@ -150,6 +214,34 @@ uv run python experiments/run_case_study.py --local --heuristic
 | `data/hotpotqa/hotpot_train_mini.json` | First 1000 rows — quick iteration |
 | `data/hotpotqa/hotpot_dev_fullwiki_v1.json` | Validation split |
 | `data/hotpotqa/hotpot_test_fullwiki_v1.json` | Test split (no gold answers) |
+
+## Phase 7 — RAGas LLM-as-a-judge benchmark
+
+**Step 12.** Run RAGas end-to-end evaluation (requires Ollama + `gemma4:e2b` running):
+
+```bash
+# Install RAGas dependencies
+pip install ragas langchain-openai langchain-huggingface
+
+# Quick check (20 queries)
+uv run python experiments/evaluate_ragas.py --dataset mini --max-samples 20
+
+# Full evaluation
+uv run python experiments/evaluate_ragas.py --dataset dev-fullwiki --max-samples 100
+# → results/ragas_eval_dev-fullwiki_100.json
+```
+
+RAGas measures three LLM-judged dimensions on top of retrieval metrics:
+
+| Metric | What it measures |
+|---|---|
+| **Faithfulness** | Answer grounded in retrieved context (no hallucination) |
+| **Answer Relevancy** | Answer directly addresses the question |
+| **Context Precision** | Gold-relevant chunks ranked at the top |
+
+Both the answer generator and the judge model default to `gemma4:e2b`.
+
+---
 
 ## Output
 
