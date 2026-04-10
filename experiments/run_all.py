@@ -45,7 +45,7 @@ import yaml
 from tqdm import tqdm
 
 # ── ensure src/ is on the path ────────────────────────────────────────────────
-sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from qatrf.classifier.query_classifier import QueryClassifier
 from qatrf.evaluation.metrics import (
@@ -171,7 +171,13 @@ def build_or_load_indexes(
         fp16=c_cfg.get("fp16", False),
         faiss_use_gpu=c_cfg.get("faiss_use_gpu", False),
     )
-    graph = GraphRetriever(alpha=cfg["pipeline"]["graph_alpha"])
+    # --- Modified for Entity Graph ---
+    graph_type = cfg["pipeline"].get("graph_type", "entity")
+    if graph_type == "entity":
+        from qatrf.retrieval.entity_graph import EntityGraphRetriever
+        graph = EntityGraphRetriever(alpha=cfg["pipeline"]["graph_alpha"])
+    else:
+        graph = GraphRetriever(alpha=cfg["pipeline"]["graph_alpha"])
 
     if all(os.path.exists(p) for p in [bm25_path, dense_path, graph_path]):
         print(f"  Loading cached indexes from '{cache_dir}/'...")
@@ -190,12 +196,15 @@ def build_or_load_indexes(
         dense.save(f"{cache_dir}/dense")
 
         print("  Building Graph index...")
-        dense._load_model()
-        embeddings = dense._encode(documents)
-        graph.build_from_similarity(
-            doc_ids, documents, np.array(embeddings),
-            threshold=cfg["retrieval"]["graph_similarity_threshold"],
-        )
+        if graph_type == "entity":
+            graph.build_from_entities(doc_ids, documents)
+        else:
+            dense._load_model()
+            embeddings = dense._encode(documents)
+            graph.build_from_similarity(
+                doc_ids, documents, np.array(embeddings),
+                threshold=cfg["retrieval"]["graph_similarity_threshold"],
+            )
         graph.save(graph_path)
         print(f"  Indexes saved to '{cache_dir}/'")
 
@@ -230,7 +239,7 @@ def run_graph_only(graph, bm25, qas, top_k):
     preds, gts, retrieved, relevant = [], [], [], []
     for qa in tqdm(qas, desc="  Graph-only", leave=False):
         seeds = [r.doc_id for r in bm25.retrieve(qa["query"], top_k=1)]
-        res   = graph.retrieve(seeds, top_k=top_k)
+        res   = graph.retrieve(qa["query"], seed_doc_ids=seeds, top_k=top_k)
         pred  = res[0].text if res else ""
         preds.append(pred); gts.append(qa["answer"])
         retrieved.append([r.doc_id for r in res]); relevant.append(qa["relevant_ids"])
@@ -243,7 +252,7 @@ def run_fixed_fusion(bm25, dense, graph, qas, weights, top_k, desc):
         bm25_res  = bm25.retrieve(qa["query"], top_k=top_k)
         dense_res = dense.retrieve(qa["query"], top_k=top_k)
         seeds     = [r.doc_id for r in bm25_res[:max(1, top_k // 3)]]
-        graph_res = graph.retrieve(seeds, top_k=top_k)
+        graph_res = graph.retrieve(qa["query"], seed_doc_ids=seeds, top_k=top_k)
 
         fused  = fuse_scores(
             {r.doc_id: r.score for r in bm25_res},
@@ -374,7 +383,7 @@ def run_case_study(qas, bm25, dense, graph, top_k, use_heuristic, generator, n=3
         bm25_res  = bm25.retrieve(query, top_k=top_k)
         dense_res = dense.retrieve(query, top_k=top_k)
         seeds     = [r.doc_id for r in bm25_res[:max(1, top_k // 3)]]
-        graph_res = graph.retrieve(seeds, top_k=top_k)
+        graph_res = graph.retrieve(query, seed_doc_ids=seeds, top_k=top_k)
 
         fused = fuse_scores(
             {r.doc_id: r.score for r in bm25_res},

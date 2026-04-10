@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(r"d:\paper\QATRF\src")))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from qatrf.classifier.query_classifier import LLMQueryClassifier
 

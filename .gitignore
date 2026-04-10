@@ -13,3 +13,9 @@ data
 results
 cache
 checkpoints
+
+# Large files and logs
+ollama_data/
+*.log
+traceback.txt
+clean_tb.txt

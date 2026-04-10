@@ -9,6 +9,7 @@ from qatrf.pipeline.context_builder import ContextBuilder
 from qatrf.pipeline.generator import LLMGenerator
 from qatrf.retrieval.bm25_retriever import BM25Retriever
 from qatrf.retrieval.dense_retriever import DenseRetriever
+from qatrf.retrieval.entity_graph import EntityGraphRetriever
 from qatrf.retrieval.graph_retriever import GraphRetriever
 from qatrf.retrieval.reranker import CrossEncoderReranker
 
@@ -48,9 +49,12 @@ class QATRFPipeline:
         encode_batch_size: int = 256,
         fp16: bool = False,
         faiss_use_gpu: bool = False,
+        config: dict = None,
     ):
+        config = config or {}
         self.top_k = top_k
         self.use_heuristic_classifier = use_heuristic_classifier
+        self.graph_type = config.get("pipeline", {}).get("graph_type", "entity")
 
         self.bm25 = BM25Retriever()
         self.dense = DenseRetriever(
@@ -59,8 +63,13 @@ class QATRFPipeline:
             fp16=fp16,
             faiss_use_gpu=faiss_use_gpu,
         )
-        self.graph = GraphRetriever(alpha=graph_alpha)
-        self.fusion = AdaptiveFusion()
+        
+        if self.graph_type == "entity":
+            self.graph = EntityGraphRetriever(alpha=config.get("pipeline", {}).get("graph_alpha", 0.85))
+        else:
+            self.graph = GraphRetriever(alpha=config.get("pipeline", {}).get("graph_alpha", 0.85))
+
+        self.fusion = AdaptiveFusion(hidden_dim=config.get("fusion", {}).get("hidden_dim", 16))
         self.reranker = CrossEncoderReranker(model_name=reranker_model) if use_reranker else None
         self.context_builder = ContextBuilder()
         self.generator: Optional[LLMGenerator] = None
@@ -125,9 +134,24 @@ class QATRFPipeline:
         Args:
             cache_dir: Directory written by :meth:`save_indexes`.
         """
+        import os
+        print("Initializing QA Pipeline...")
         self.bm25.load(f"{cache_dir}/bm25.pkl")
         self.dense.load(f"{cache_dir}/dense")
-        self.graph.load(f"{cache_dir}/graph.pkl")
+
+        if self.graph_type == "entity":
+            if os.path.exists(f"{cache_dir}/graph.pkl"):
+                self.graph.load(f"{cache_dir}/graph.pkl")
+                print("Loaded Entity Graph Retriever")
+            else:
+                print("Warning: Entity Graph Retriever index not found")
+        else:
+            if os.path.exists(f"{cache_dir}/graph.pkl"):
+                self.graph.load(f"{cache_dir}/graph.pkl")
+                print("Loaded Similarity Graph Retriever")
+            else:
+                print("Warning: Graph index not found")
+        
         self._indexed = True
         print(f"Indexes loaded from '{cache_dir}/'")
 
@@ -168,12 +192,16 @@ class QATRFPipeline:
         self.bm25.index(documents, doc_ids)
         self.dense.index(documents, doc_ids)
 
-        # Build graph using dense embeddings — reuse DenseRetriever's already-loaded model
-        import numpy as np
-
-        self.dense._load_model()
-        embeddings = self.dense._encode(documents)
-        self.graph.build_from_similarity(doc_ids, documents, np.array(embeddings), threshold=0.75)
+        if self.graph_type == "entity":
+            print("Building entity knowledge graph...")
+            self.graph.build_from_entities(doc_ids, documents)
+        else:
+            # Build graph using dense embeddings
+            import numpy as np
+    
+            self.dense._load_model()
+            embeddings = self.dense._encode(documents)
+            self.graph.build_from_similarity(doc_ids, documents, np.array(embeddings), threshold=0.75)
 
         self._indexed = True
         print("Indexing complete.")
@@ -196,9 +224,14 @@ class QATRFPipeline:
         bm25_results = self.bm25.retrieve(query, top_k=self.top_k)
         dense_results = self.dense.retrieve(query, top_k=self.top_k)
 
-        # Use BM25 seeds for graph retrieval
         seed_ids = [r.doc_id for r in bm25_results[: max(1, self.top_k // 3)]]
-        graph_results = self.graph.retrieve(seed_ids, top_k=self.top_k)
+        
+        if self.graph_type == "entity":
+            # Entity graph takes query directly to extract entities
+            graph_results = self.graph.retrieve(query, top_k=self.top_k, seed_doc_ids=seed_ids)
+        else:
+             # Similarity graph uses seeds
+             graph_results = self.graph.retrieve(seed_ids, top_k=self.top_k)
 
         # Step 4: Fuse scores
         bm25_scores = {r.doc_id: r.score for r in bm25_results}

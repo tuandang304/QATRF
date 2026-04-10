@@ -73,13 +73,18 @@ def load_dataset(path: str, max_samples=None):
     import os
     if os.path.isdir(path):
         # New unified "mixed" dataset format
-        with open(os.path.join(path, "corpus.json"), encoding="utf-8") as f:
-            corpus = json.load(f)
+        corpus_path = os.path.join(path, "corpus.json")
+        if os.path.exists(corpus_path):
+            with open(corpus_path, encoding="utf-8") as f:
+                corpus = json.load(f)
+            documents = [d["text"] for d in corpus]
+            doc_ids = [d["doc_id"] for d in corpus]
+        else:
+            documents, doc_ids = [], []
+
         with open(os.path.join(path, "queries.json"), encoding="utf-8") as f:
             qas_raw = json.load(f)
-            
-        documents = [d["text"] for d in corpus]
-        doc_ids = [d["doc_id"] for d in corpus]
+        
         
         qas_raw = qas_raw[:max_samples] if max_samples else qas_raw
         # TYPE_MAP expects string label.
@@ -87,12 +92,11 @@ def load_dataset(path: str, max_samples=None):
         # We'll map them back to the integer indices directly or bypass TYPE_MAP inside the loader.
         # Actually, TYPE_MAP in train.py maps "comparison" -> 0, "bridge" -> 2.
         # For the generic string types, we'll map them directly:
-        generic_map = {"lexical": 0, "semantic": 1, "multi_hop": 2}
+        generic_map = {"lexical": 0, "semantic": 1, "multi_hop": 2, "uniform": 0}
         
         qas = []
         for q in qas_raw:
-            q["generic_type_id"] = generic_map[q["type"]]
-            q["type"] = q["type"] # keep string but dataset loader needs to know.
+            q["generic_type_id"] = generic_map.get(q.get("type", "uniform"), 0)
             qas.append(q)
             
         return documents, doc_ids, qas
@@ -147,10 +151,14 @@ class QueryTypeDataset(Dataset):
     def __init__(self, qas, tokenizer, max_length=128):
         self.samples = []
         for qa in qas:
-            if "generic_type_id" in qa:
-                self.samples.append((qa["query"], qa["generic_type_id"]))
+            if "oracle_probs" in qa:
+                probs = qa["oracle_probs"]
+                soft_label = [probs["lexical"], probs["semantic"], probs["multi_hop"]]
+                self.samples.append((qa["query"], soft_label, True))
+            elif "generic_type_id" in qa:
+                self.samples.append((qa["query"], qa["generic_type_id"], False))
             elif qa.get("type") in TYPE_MAP:
-                self.samples.append((qa["query"], TYPE_MAP[qa["type"]]))
+                self.samples.append((qa["query"], TYPE_MAP[qa["type"]], False))
                 
         self.tokenizer  = tokenizer
         self.max_length = max_length
@@ -159,16 +167,27 @@ class QueryTypeDataset(Dataset):
         return len(self.samples)
 
     def __getitem__(self, idx):
-        query, label = self.samples[idx]
+        query, label, is_soft = self.samples[idx]
         enc = self.tokenizer(
             query, truncation=True, max_length=self.max_length,
             padding="max_length", return_tensors="pt",
         )
-        return {
+        item = {
             "input_ids":      enc["input_ids"].squeeze(0),
             "attention_mask": enc["attention_mask"].squeeze(0),
-            "label":          torch.tensor(label, dtype=torch.long),
         }
+        
+        # CrossEntropyLoss in PyTorch 2.x supports probability targets natively.
+        if is_soft:
+            item["label_probs"] = torch.tensor(label, dtype=torch.float32)
+            item["label"] = torch.argmax(item["label_probs"])
+        else:
+            item["label"] = torch.tensor(label, dtype=torch.long)
+            probs = torch.zeros(3, dtype=torch.float32)
+            probs[label] = 1.0
+            item["label_probs"] = probs
+            
+        return item
 
 
 def train_classifier(qas, cfg, epochs, batch_size, lr, checkpoint_dir, device):
@@ -214,11 +233,14 @@ def train_classifier(qas, cfg, epochs, batch_size, lr, checkpoint_dir, device):
             attention_mask = batch["attention_mask"].to(device, non_blocking=True)
             labels         = batch["label"].to(device, non_blocking=True)
 
+            label_probs    = batch["label_probs"].to(device, non_blocking=True)
+
             with torch.amp.autocast("cuda", enabled=use_amp):
                 outputs = classifier._encoder(input_ids=input_ids, attention_mask=attention_mask)
                 cls_emb = outputs.last_hidden_state[:, 0, :]
                 logits  = classifier.classifier(cls_emb)
-                loss    = criterion(logits, labels)
+                # Pass soft labels natively to CrossEntropyLoss
+                loss    = criterion(logits, label_probs)
 
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -522,21 +544,24 @@ def main():
 
     # Stage 2 — AdaptiveFusion (needs retrieval indexes)
     if not args.skip_fusion:
-        print("\n[2] Building / loading retrieval indexes for fusion training...")
-        bm25, dense, graph = build_or_load_indexes(documents, doc_ids, cfg, cache_dir)
-
-        train_fusion(
-            qas, bm25, dense, graph,
-            classifier=trained_classifier,
-            cfg=cfg,
-            epochs=args.epochs_fusion,
-            lr=args.lr_fusion,
-            checkpoint_path=str(ckpt_dir / "adaptive_fusion.pt"),
-            top_k=top_k,
-            recall_k=recall_k,
-            device=device,
-            train_batch_size=args.train_batch_size,
-        )
+        if len(documents) == 0:
+            print("\n[2] Stage 2 (Fusion) cannot run because this dataset has no unified corpus. Skipping.")
+        else:
+            print("\n[2] Building / loading retrieval indexes for fusion training...")
+            bm25, dense, graph = build_or_load_indexes(documents, doc_ids, cfg, cache_dir)
+    
+            train_fusion(
+                qas, bm25, dense, graph,
+                classifier=trained_classifier,
+                cfg=cfg,
+                epochs=args.epochs_fusion,
+                lr=args.lr_fusion,
+                checkpoint_path=str(ckpt_dir / "adaptive_fusion.pt"),
+                top_k=top_k,
+                recall_k=recall_k,
+                device=device,
+                train_batch_size=args.train_batch_size,
+            )
     else:
         print("\nStage 2 skipped.")
 

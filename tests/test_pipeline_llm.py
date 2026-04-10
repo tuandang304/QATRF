@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 # Thêm đường dẫn src vào PYTHONPATH
-sys.path.insert(0, str(Path(r"d:\paper\QATRF\src")))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from qatrf.pipeline.qatrf_pipeline import QATRFPipeline
 

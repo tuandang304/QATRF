@@ -1,7 +1,7 @@
 # PLAN.md
 
 Research execution plan for **Query-Adaptive Triple Retrieval Fusion (QATRF)**.  
-See [docs/IDEA.md](docs/IDEA.md) for the full paper draft.
+See [IDEA.md](IDEA.md) for the full paper draft.
 
 ---
 

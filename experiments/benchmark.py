@@ -42,7 +42,20 @@ def run_benchmark(data_dir, out_file):
     print("Initializing Retrievers (BM25, Dense, Graph, QATRF)...")
     
     qatrf = QATRFPipeline() # Uses trained QueryClassifier and trained AdaptiveFusion
-    qatrf.index(documents, doc_ids)
+    
+    # Try to load from oracle label cache to save 10+ minutes per run
+    ds_name = Path(data_dir).name.replace("benchmark_", "")
+    cache_dir = f"cache/oracle_{ds_name}"
+    
+    if os.path.exists(f"{cache_dir}/graph.pkl"):
+        print(f"Loading cached indexes from {cache_dir}...")
+        qatrf.bm25.load(f"{cache_dir}/bm25.pkl")
+        qatrf.dense.load(f"{cache_dir}/dense")
+        qatrf.graph.load(f"{cache_dir}/graph.pkl")
+        qatrf._indexed = True
+    else:
+        print("No cache found, indexing from scratch...")
+        qatrf.index(documents, doc_ids)
     
     # Direct access to the internal initialized retrievers for baseline testing
     bm25 = qatrf.bm25
@@ -71,30 +84,26 @@ def run_benchmark(data_dir, out_file):
         
         # 3. Fixed 50/50 Hybrid (BM25 + Dense) — Linear Interpolation
         start = time.perf_counter()
-        hyb_bm25_res = bm25.retrieve(query_text, top_k=10)
-        hyb_dense_res = dense.retrieve(query_text, top_k=10)
-        scaled_b = minmax_scale({r.doc_id: r.score for r in hyb_bm25_res})
-        scaled_d = minmax_scale({r.doc_id: r.score for r in hyb_dense_res})
+        scaled_b = minmax_scale({r.doc_id: r.score for r in bm25_res})
+        scaled_d = minmax_scale({r.doc_id: r.score for r in dense_res})
         hybrid_scores = {}
         for d_id in set(list(scaled_b.keys()) + list(scaled_d.keys())):
             hybrid_scores[d_id] = 0.5 * scaled_b.get(d_id, 0.0) + 0.5 * scaled_d.get(d_id, 0.0)
         hybrid_ids = sorted(hybrid_scores.keys(), key=lambda x: hybrid_scores[x], reverse=True)[:10]
-        t_hybrid = time.perf_counter() - start
+        t_hybrid = time.perf_counter() - start + t_bm25 + t_dense
         
         # 4. RRF Hybrid (Reciprocal Rank Fusion, k=60) — Standard strong baseline
         start = time.perf_counter()
-        rrf_bm25_res = bm25.retrieve(query_text, top_k=10)
-        rrf_dense_res = dense.retrieve(query_text, top_k=10)
         rrf_ids = compute_rrf(
-            [[r.doc_id for r in rrf_bm25_res], [r.doc_id for r in rrf_dense_res]],
+            [[r.doc_id for r in bm25_res], [r.doc_id for r in dense_res]],
             k_param=60, top_k=10
         )
-        t_rrf = time.perf_counter() - start
+        t_rrf = time.perf_counter() - start + t_bm25 + t_dense
         
         # 5. Graph Only (Using top 3 BM25 as seeds)
         start = time.perf_counter()
         seeds = scores_bm25[:3]
-        graph_res = graph.retrieve(seeds, top_k=10, fast=True) if seeds else []
+        graph_res = graph.retrieve(query_text, seed_doc_ids=seeds, top_k=10, fast=True) if seeds else []
         t_graph = time.perf_counter() - start
         scores_graph = [r.doc_id for r in graph_res]
         

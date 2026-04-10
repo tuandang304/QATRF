@@ -1,5 +1,5 @@
 pipeline:
-  top_k: 5
+  top_k: 10
   use_heuristic_classifier: false
   encoder_model: "bert-base-uncased"
   dense_model: "sentence-transformers/all-MiniLM-L6-v2"

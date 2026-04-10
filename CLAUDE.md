@@ -38,6 +38,10 @@ uv run python experiments/run_sensitivity.py --local                          # 
 uv run python experiments/run_case_study.py  --local --heuristic              # case study trace
 uv run python experiments/baselines/run_baselines.py --local                  # baselines only
 uv run python experiments/run_hotpotqa.py    --local --heuristic              # QATRF only
+
+# End-to-end research pipeline (all experiments + figures in one run)
+uv run python experiments/run_all.py --dataset mini --max-samples 50 --heuristic  # quick smoke-test
+uv run python experiments/run_all.py --dataset dev-fullwiki --heuristic           # standard eval
 ```
 
 ## Architecture
@@ -94,6 +98,7 @@ scores (min-max normalized per source) ──► fuse_scores() ──► ranked 
 |---|---|---|
 | `train.py` | Train QueryClassifier (Stage 1) + AdaptiveFusion (Stage 2) | `checkpoints/` |
 | `experiments/eval.py` | Evaluate trained checkpoints on any HotpotQA split | `results/eval_<split>.json` |
+| `experiments/run_all.py` | End-to-end research pipeline (all experiments + 6 paper figures) | `results/results_<dataset>.json`, `results/figures/` |
 | `experiments/run_experiments.py` | QATRF vs 5 baselines, overall + per-type table | `results/full_results.json` |
 | `experiments/run_ablation.py` | Remove BM25 / Dense / Graph one at a time | `results/ablation_results.json` |
 | `experiments/run_sensitivity.py` | Sweep each weight 0→1, plot F1/MRR/Recall | `results/sensitivity_results.json`, `results/figures/sensitivity.png` |
